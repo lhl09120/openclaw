@@ -388,7 +388,8 @@ committed version and additive schema phases. Only a full source verification
 supplies full-verification facts; a quick migration leaves full verification
 owed. One exception: an agent database version step whose source still has a valid
 clean-close seal (checksum, file metadata, empty journals, at most seven days old)
-with a full verification keeps that seal's verification time after it commits. The
+with a full verification, recorded under the current integrity policy and SQLite
+feature set, keeps that seal's verification time after it commits. The
 seal proves the untouched pages passed that check, and the step checks the
 relations it changes. The next clean close then writes a current-schema seal with
 the original time, so the post-update restart does not rescan the whole file.

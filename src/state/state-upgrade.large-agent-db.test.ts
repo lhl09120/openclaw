@@ -257,7 +257,7 @@ describe("startup canonical ownership", () => {
     });
   });
 
-  it.each(["sealed", "unsealed"] as const)(
+  it.each(["sealed", "unsealed", "policy-changed"] as const)(
     "carries only a sealed source's full verification across an in-place agent version step (%s)",
     async (source) => {
       const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-upgrade-seal-"));
@@ -280,8 +280,14 @@ describe("startup canonical ownership", () => {
           UPDATE schema_meta SET schema_version = ${OPENCLAW_AGENT_SCHEMA_VERSION - 1};
           PRAGMA wal_checkpoint(TRUNCATE);`);
       }
-      if (source === "sealed") {
-        const identity = { ...sqliteDatabaseSealSchemaFor("agent")!.identity, schema: "prior" };
+      if (source !== "unsealed") {
+        const current = sqliteDatabaseSealSchemaFor("agent")!.identity;
+        // A changed integrity policy means the prior full check no longer counts.
+        const identity = {
+          ...current,
+          schema: "prior",
+          policy: source === "sealed" ? current.policy : current.policy + 1,
+        };
         writeSqliteCleanCloseSeal(agentPath, "prior", fs.statSync(agentPath, { bigint: true }), {
           ...seal,
           identity,
@@ -312,9 +318,12 @@ describe("startup canonical ownership", () => {
       // The next process reuses the clean-close seal only when the source had one.
       const restarted = openOpenClawAgentDatabase(options);
       expect(readSqliteDatabaseIntegrityVerification(agentPath)).toEqual(expected);
-      expect(readSqliteDatabaseCleanCloseRefusal(restarted.db)).toBe(
-        source === "sealed" ? undefined : "no-proof",
-      );
+      const refusal = readSqliteDatabaseCleanCloseRefusal(restarted.db);
+      if (source === "sealed") {
+        expect(refusal).toBeUndefined();
+      } else {
+        expect(refusal).toBeDefined();
+      }
     },
   );
 });

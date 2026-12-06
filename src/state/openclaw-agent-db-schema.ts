@@ -1,11 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { migrateMemoryIndexSourcesIdentity } from "../../packages/memory-host-sdk/src/host/memory-schema.js";
 import { setSqliteBusyTimeout } from "../infra/sqlite-busy-timeout.js";
-import {
-  readSqliteCleanCloseFullVerification,
-  recordSqliteDatabaseIntegrity,
-  revokeSqliteDatabaseAdmissions,
-} from "../infra/sqlite-database-admission.js";
+import { revokeSqliteDatabaseAdmissions } from "../infra/sqlite-database-admission.js";
 import { repairCanonicalSqliteIndexes } from "../infra/sqlite-index-schema.js";
 import {
   assertSqliteIntegrity,
@@ -557,11 +553,6 @@ export function* ensureOpenClawAgentDatabaseSchemaSteps(
   if (version < OPENCLAW_AGENT_SCHEMA_VERSION) {
     assertSupportedAgentMigrationSchemas(db, pathname, version);
   }
-  // A version step checks the relations it changes; the source's seal still covers the rest.
-  const sourceVerifiedAt =
-    options.versionMigrationOnly && version < OPENCLAW_AGENT_SCHEMA_VERSION && db.location()
-      ? readSqliteCleanCloseFullVerification(pathname)
-      : undefined;
   const deletionFence =
     databaseOptions.register === true &&
     isPersistentOpenClawAgentDatabasePath(pathname, databaseOptions.env)
@@ -647,9 +638,6 @@ export function* ensureOpenClawAgentDatabaseSchemaSteps(
     options.integrityCheck,
   );
   if (options.versionMigrationOnly) {
-    if (sourceVerifiedAt !== undefined) {
-      recordSqliteDatabaseIntegrity(db, sourceVerifiedAt);
-    }
     return;
   }
   ensureOpenClawAgentDatabasePermissions(pathname, databaseOptions);

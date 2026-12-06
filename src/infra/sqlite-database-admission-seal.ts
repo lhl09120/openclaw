@@ -50,21 +50,36 @@ export const quickIntegrityVerificationKey: SqliteDatabaseAdmissionKey<number> =
 /**
  * A clean-close seal proves these exact bytes passed a full check at `verifiedAt`. A schema
  * migration may keep that timestamp for the untouched pages; its own step checks what it changes.
+ * Only the schema may differ: a changed integrity policy or SQLite feature set keeps the check owed.
  */
 export function readSqliteCleanCloseFullVerification(location: string): number | undefined {
   const seal = readSqliteCleanCloseSeal(location, fs.statSync(location, { bigint: true }));
-  if (typeof seal?.facts !== "string") {
+  const saved = seal?.identity;
+  if (typeof seal?.facts !== "string" || !isRecord(saved) || !isRecord(saved.sqlite)) {
+    // Legacy combined identities cannot prove which component changed.
     return undefined;
   }
   try {
     const facts: unknown = JSON.parse(seal.facts);
-    return Array.isArray(facts) &&
-      facts.some(
+    if (
+      !Array.isArray(facts) ||
+      !facts.some(
         (entry) =>
           Array.isArray(entry) &&
           entry[0] === integrityVerificationKey.name &&
           entry[2] === seal.verifiedAt,
       )
+    ) {
+      return undefined;
+    }
+    const expected = sealSchema(
+      facts.flatMap((entry) =>
+        Array.isArray(entry) && typeof entry[0] === "string" ? [entry[0]] : [],
+      ),
+    );
+    return expected &&
+      saved.policy === expected.identity.policy &&
+      saved.sqlite.compileOptions === expected.identity.sqlite.compileOptions
       ? seal.verifiedAt
       : undefined;
   } catch {

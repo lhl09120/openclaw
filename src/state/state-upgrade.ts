@@ -35,6 +35,7 @@ import { resolveDatabaseEngineSelection } from "../infra/database-engine/config.
 import { withDatabaseEngineSelection } from "../infra/database-engine/context.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { openNodeSqliteDatabase } from "../infra/node-sqlite.js";
+import { withSqliteCleanCloseVerificationCarried } from "../infra/sqlite-database-admission.js";
 import { runSqliteIntegrityOperationSync } from "../infra/sqlite-integrity.js";
 import {
   autoMigrateLegacyState,
@@ -459,15 +460,17 @@ export async function upgradeStateDirectory(params: {
                           engine.close();
                         }
                       } else {
-                        runSqliteIntegrityOperationSync(
-                          ensureOpenClawAgentDatabaseSchemaSteps(database, {
-                            agentId: target.agentId!,
-                            path: target.path,
-                            env,
-                            register: true,
-                            versionMigrationOnly: true,
-                            onMigrationWarning: (warning) => log.warn(warning),
-                          }),
+                        withSqliteCleanCloseVerificationCarried(database, () =>
+                          runSqliteIntegrityOperationSync(
+                            ensureOpenClawAgentDatabaseSchemaSteps(database, {
+                              agentId: target.agentId!,
+                              path: target.path,
+                              env,
+                              register: true,
+                              versionMigrationOnly: true,
+                              onMigrationWarning: (warning) => log.warn(warning),
+                            }),
+                          ),
                         );
                       }
                       log.info(`Migrated ${target.path} in place from schema ${target.version}.`);
