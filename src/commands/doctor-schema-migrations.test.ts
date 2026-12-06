@@ -4,7 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import * as sqlite from "../infra/node-sqlite.js";
-import { readSqliteDatabaseIntegrityVerification } from "../infra/sqlite-database-admission.js";
+import {
+  readSqliteCleanCloseSeal,
+  writeSqliteCleanCloseSeal,
+} from "../infra/sqlite-clean-close-seal.js";
+import {
+  readSqliteDatabaseIntegrityVerification,
+  retireSqliteDatabaseAdmissionForPath,
+} from "../infra/sqlite-database-admission.js";
 import * as integrityWorker from "../infra/sqlite-integrity-worker.js";
 import { inspectScopedMigrationSnapshot } from "../infra/sqlite-migration-scoped-snapshot.js";
 import * as readOnlyWorker from "../infra/sqlite-readonly-worker.js";
@@ -18,12 +25,14 @@ import * as agentSchema from "../state/openclaw-agent-db-schema.js";
 import { getOpenClawAgentDatabaseValidationForTransfer } from "../state/openclaw-agent-db-validation-cache.js";
 import {
   closeOpenClawAgentDatabasesAsync,
+  closeOpenClawAgentDatabasesForTest,
   openOpenClawAgentDatabase,
 } from "../state/openclaw-agent-db.js";
 import { getOpenClawAgentMigrationSchema } from "../state/openclaw-agent-schema-history.js";
 import { OPENCLAW_AGENT_SCHEMA_V24_SQL } from "../state/openclaw-agent-schema-v24.test-support.js";
 import { OPENCLAW_AGENT_SCHEMA_V26_SQL } from "../state/openclaw-agent-schema-v25.test-support.js";
 import { preflightOpenClawDatabaseSchemas } from "../state/openclaw-database-preflight.js";
+import { sqliteDatabaseSealSchemaFor } from "../state/openclaw-database-seal-schema.js";
 import { OPENCLAW_STATE_SCHEMA_VERSION } from "../state/openclaw-state-db-contract.js";
 import { ensureGitHubPublicationSchema } from "../state/openclaw-state-db-schema-additive.js";
 import {
@@ -128,6 +137,47 @@ it("attributes version and additive schema preparation before admitting retained
     });
     expect(warnings).toEqual([]);
     expect(capture.receipt).toMatchObject({ unchanged: true, fromGenerations: generations });
+  });
+});
+
+it("keeps a clean-close seal's full verification across Doctor's agent version step", async () => {
+  await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
+    openOpenClawStateDatabase({ env: state.env });
+    await closeOpenClawStateDatabaseAsync();
+    const pathname = openOpenClawAgentDatabase({ agentId: "main", env: state.env }).path;
+    closeOpenClawAgentDatabasesForTest();
+    const seal = readSqliteCleanCloseSeal(pathname, fs.statSync(pathname, { bigint: true }))!;
+    retireSqliteDatabaseAdmissionForPath(pathname);
+    {
+      // The prior release's file: one version behind, closed with its own seal.
+      using database = new DatabaseSync(pathname);
+      database.exec(`PRAGMA user_version = ${OPENCLAW_AGENT_SCHEMA_VERSION - 1};
+        UPDATE schema_meta SET schema_version = ${OPENCLAW_AGENT_SCHEMA_VERSION - 1};
+        PRAGMA wal_checkpoint(TRUNCATE);`);
+    }
+    const identity = { ...sqliteDatabaseSealSchemaFor("agent")!.identity, schema: "prior" };
+    writeSqliteCleanCloseSeal(pathname, "prior", fs.statSync(pathname, { bigint: true }), {
+      ...seal,
+      identity,
+    });
+    await withMaintenance(async () => {
+      const result = await prepareDoctorDatabaseMigrations(
+        migrationParams(state.env, [
+          {
+            kind: "agent",
+            agentId: "main",
+            path: pathname,
+            foundVersion: OPENCLAW_AGENT_SCHEMA_VERSION - 1,
+            supportedVersion: OPENCLAW_AGENT_SCHEMA_VERSION,
+          },
+        ]),
+      );
+      expect(result.warnings).toEqual([]);
+    });
+    // Backup revokes the source seal; the step must still carry its verification time.
+    expect(readSqliteDatabaseIntegrityVerification(pathname)).toEqual({
+      verifiedAt: seal.verifiedAt,
+    });
   });
 });
 

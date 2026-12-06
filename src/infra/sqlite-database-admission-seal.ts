@@ -53,7 +53,8 @@ export const quickIntegrityVerificationKey: SqliteDatabaseAdmissionKey<number> =
  * Only the schema may differ: a changed integrity policy or SQLite feature set keeps the check owed.
  */
 export function readSqliteCleanCloseFullVerification(location: string): number | undefined {
-  const seal = readSqliteCleanCloseSeal(location, fs.statSync(location, { bigint: true }));
+  const file = fs.statSync(location, { bigint: true, throwIfNoEntry: false });
+  const seal = file && readSqliteCleanCloseSeal(location, file);
   const saved = seal?.identity;
   if (typeof seal?.facts !== "string" || !isRecord(saved) || !isRecord(saved.sqlite)) {
     // Legacy combined identities cannot prove which component changed.

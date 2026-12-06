@@ -1,7 +1,10 @@
 import { withEngineStoreAdmission } from "../infra/database-engine/admission-scope.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { openNodeSqliteDatabase } from "../infra/node-sqlite.js";
-import { withSqliteCleanCloseVerificationCarried } from "../infra/sqlite-database-admission.js";
+import {
+  readSqliteCleanCloseFullVerification,
+  recordSqliteDatabaseIntegrity,
+} from "../infra/sqlite-database-admission.js";
 import { runSqliteIntegrityOperationSync } from "../infra/sqlite-integrity.js";
 import { resolveSqliteInspectionSignal } from "../infra/sqlite-readonly-worker-context.js";
 import {
@@ -76,6 +79,14 @@ async function prepareUpdateAgentAdditiveSchemas(
 export async function prepareDoctorDatabaseMigrations(
   params: Omit<Parameters<typeof backupDoctorMigrationDatabases>[0], "versionMigrationsOnly">,
 ) {
+  // Backup revokes each source's seal; read it first. A version step checks only what it
+  // changes, so a clean-close seal's full verification still covers the untouched pages.
+  const sealedVerification = new Map(
+    (params.agentDatabaseTargets ?? []).map(({ path: pathname }) => [
+      pathname,
+      readSqliteCleanCloseFullVerification(pathname),
+    ]),
+  );
   const result = await backupDoctorMigrationDatabases({ ...params, versionMigrationsOnly: true });
   const migrations = result.versionMigrations;
   if (!migrations?.length) {
@@ -159,18 +170,20 @@ export async function prepareDoctorDatabaseMigrations(
               // Version-only preparation has no asynchronous integrity steps.
               await runUpdateSqliteMigrationAsync(database, target.path, () => {
                 lease.assertOwned();
-                return withSqliteCleanCloseVerificationCarried(database, () =>
-                  runSqliteIntegrityOperationSync(
-                    ensureOpenClawAgentDatabaseSchemaSteps(database, {
-                      agentId: target.agentId,
-                      path: target.path,
-                      env: params.env,
-                      versionMigrationOnly: true,
-                      integrityCheck: params.check ?? "quick",
-                      onMigrationWarning: (warning) => result.warnings.push(warning),
-                    }),
-                  ),
+                runSqliteIntegrityOperationSync(
+                  ensureOpenClawAgentDatabaseSchemaSteps(database, {
+                    agentId: target.agentId,
+                    path: target.path,
+                    env: params.env,
+                    versionMigrationOnly: true,
+                    integrityCheck: params.check ?? "quick",
+                    onMigrationWarning: (warning) => result.warnings.push(warning),
+                  }),
                 );
+                const verifiedAt = sealedVerification.get(target.path);
+                if (verifiedAt !== undefined) {
+                  recordSqliteDatabaseIntegrity(database, verifiedAt);
+                }
               });
             }
           } finally {

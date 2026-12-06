@@ -31,7 +31,6 @@ import {
 import {
   integrityVerificationKey,
   quickIntegrityVerificationKey,
-  readSqliteCleanCloseFullVerification,
   SqliteDatabaseCleanCloseSeals,
 } from "./sqlite-database-admission-seal.js";
 import { withSqliteDatabaseAdmissionSettlement } from "./sqlite-database-admission-wait.js";
@@ -53,6 +52,7 @@ export type {
 } from "./sqlite-database-admission-record.js";
 export { resolveSqliteDatabaseFilePath } from "./sqlite-database-admission-descriptor.js";
 export { beginSqliteDatabaseAdmissionOperation } from "./sqlite-native-admission.js";
+export { readSqliteCleanCloseFullVerification } from "./sqlite-database-admission-seal.js";
 
 export {
   captureSqliteDatabaseAdmissions,
@@ -93,19 +93,6 @@ export function invalidateSqliteDatabaseCleanClose(location: string): void {
 
 export function recordSqliteDatabaseIntegrity(db: DatabaseSync, verifiedAt = Date.now()): void {
   publishSqliteDatabaseAdmission(db, integrityVerificationKey, verifiedAt);
-}
-
-/**
- * Run a version-only schema step that checks just the relations it changes. A source sealed
- * after a full check keeps that verification time, so the next clean close can seal it again.
- */
-export function withSqliteCleanCloseVerificationCarried<T>(db: DatabaseSync, run: () => T): T {
-  const verifiedAt = readSqliteCleanCloseFullVerification(db.location()!);
-  const result = run();
-  if (verifiedAt !== undefined) {
-    recordSqliteDatabaseIntegrity(db, verifiedAt);
-  }
-  return result;
 }
 
 /** Capture admitted facts before close; publish only after successful TRUNCATE and native close. */

@@ -35,7 +35,10 @@ import { resolveDatabaseEngineSelection } from "../infra/database-engine/config.
 import { withDatabaseEngineSelection } from "../infra/database-engine/context.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { openNodeSqliteDatabase } from "../infra/node-sqlite.js";
-import { withSqliteCleanCloseVerificationCarried } from "../infra/sqlite-database-admission.js";
+import {
+  readSqliteCleanCloseFullVerification,
+  recordSqliteDatabaseIntegrity,
+} from "../infra/sqlite-database-admission.js";
 import { runSqliteIntegrityOperationSync } from "../infra/sqlite-integrity.js";
 import {
   autoMigrateLegacyState,
@@ -460,18 +463,21 @@ export async function upgradeStateDirectory(params: {
                           engine.close();
                         }
                       } else {
-                        withSqliteCleanCloseVerificationCarried(database, () =>
-                          runSqliteIntegrityOperationSync(
-                            ensureOpenClawAgentDatabaseSchemaSteps(database, {
-                              agentId: target.agentId!,
-                              path: target.path,
-                              env,
-                              register: true,
-                              versionMigrationOnly: true,
-                              onMigrationWarning: (warning) => log.warn(warning),
-                            }),
-                          ),
+                        // The step checks only what it changes; a clean-close seal covers the rest.
+                        const verifiedAt = readSqliteCleanCloseFullVerification(target.path);
+                        runSqliteIntegrityOperationSync(
+                          ensureOpenClawAgentDatabaseSchemaSteps(database, {
+                            agentId: target.agentId!,
+                            path: target.path,
+                            env,
+                            register: true,
+                            versionMigrationOnly: true,
+                            onMigrationWarning: (warning) => log.warn(warning),
+                          }),
                         );
+                        if (verifiedAt !== undefined) {
+                          recordSqliteDatabaseIntegrity(database, verifiedAt);
+                        }
                       }
                       log.info(`Migrated ${target.path} in place from schema ${target.version}.`);
                     }
